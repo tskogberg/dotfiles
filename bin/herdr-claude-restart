@@ -77,5 +77,11 @@ herdr agent list | jq -c '.result.agents[] | select(.agent == "claude")' | while
   if ! wait_for_exit "$pane"; then
     echo "      ⚠️  claude didn't exit in $pane, leaving it alone"; continue
   fi
-  herdr pane run "$pane" "claude --resume $session" >/dev/null
+  # A session nobody has prompted yet has no transcript to resume.
+  if [[ -n $(print -l ~/.claude/projects/*/$session.jsonl(N)) ]]; then
+    herdr pane run "$pane" "claude --resume $session" >/dev/null
+  else
+    echo "      no conversation yet, starting a fresh claude"
+    herdr pane run "$pane" claude >/dev/null
+  fi
 done
