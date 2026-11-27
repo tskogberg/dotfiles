@@ -1,6 +1,5 @@
 return {
   "nvim-neotest/neotest",
-  branch = 'fix/subprocess/load-adapters',
   lazy = true,
   dependencies = {
     "nvim-neotest/nvim-nio",
