@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # --- Config ---
-readonly PROJECTS=(auctionet porter logan neopris ex-remit skipper)
+readonly PROJECTS=(auctionet porter logan neopris ex-remit)
 readonly MARKER_DIR="/tmp/tmux_setup_$$"
 readonly TIMEOUT=120  # seconds
 
@@ -101,10 +101,6 @@ for project in porter logan neopris ex-remit; do
   tmux send-keys -t "$project:9" 'dev web' C-m
   tmux select-window -t "$project:1"
 done
-
-# skipper uses make instead of dev
-tmux send-keys -t 'skipper:9' 'make dev' C-m
-tmux select-window -t 'skipper:1'
 
 # --- Attach ---
 tmux attach-session -t "$PROJECTS[1]"
