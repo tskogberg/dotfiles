@@ -77,7 +77,7 @@ export PATH="$ASDF_DATA_DIR/shims:$PATH"
 [ -f ~/.fzf.zsh ] && source ~/.fzf.zsh
 
 # Devbox
-export DEV_HOST="devbox.local"
+export DEV_HOST="devbox.lan"
 
 # Starship
 eval "$(starship init zsh)"
