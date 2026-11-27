@@ -68,6 +68,7 @@ export PATH="/home/tomas/.local/bin:$PATH"
 # herdr: hs <branch> [base] opens a Claude session in its own worktree, hs-done closes it
 alias hs="$HOME/.bin/herdr-session"
 alias hs-done="$HOME/.bin/herdr-session-done"
+alias claude-restart="$HOME/.bin/herdr-claude-restart"
 
 export FZF_DEFAULT_COMMAND='fd --type f --hidden --follow --exclude .git'
 

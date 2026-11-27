@@ -1,0 +1,81 @@
+#!/bin/zsh
+# Restart Claude sessions in this herdr session that run a different Claude
+# Code version than the one `claude` resolves to in their folder, resuming each
+# conversation where it left off. Devbox pins the version globally and per
+# project (tmp/devbox/binwrappers), so `dev update` can change it under a
+# running session.
+#
+# Usage: herdr-claude-restart [-a] [-n]
+#   -a  restart every Claude session, not just outdated ones
+#   -n  dry run: only show what would happen
+#
+# Only idle sessions are restarted; busy ones are skipped, so run it again
+# later for those. The pane this runs from is never restarted.
+#
+set -euo pipefail
+
+all=false dry=false
+while getopts an opt; do
+  case $opt in
+    a) all=true ;;
+    n) dry=true ;;
+    *) echo "Usage: herdr-claude-restart [-a] [-n]"; exit 1 ;;
+  esac
+done
+
+version_of() { "$@" --version 2>/dev/null | awk '{print $1}' }
+
+# Wait until the pane's foreground process is no longer claude.
+wait_for_exit() {
+  local pane=$1
+  for i in {1..50}; do
+    herdr pane process-info --pane "$pane" \
+      | jq -e '.result.process_info.foreground_processes | any(.name == "claude")' >/dev/null || return 0
+    sleep 0.2
+  done
+  return 1
+}
+
+herdr agent list | jq -c '.result.agents[] | select(.agent == "claude")' | while read -r agent; do
+  pane=$(jq -r .pane_id <<< "$agent")
+  agent_status=$(jq -r .agent_status <<< "$agent")
+  session=$(jq -r '.agent_session.value // empty' <<< "$agent")
+  proc=$(herdr pane process-info --pane "$pane" \
+    | jq -c '[.result.process_info.foreground_processes[] | select(.name == "claude")][0] // empty')
+  [[ -z $proc ]] && continue
+  pid=$(jq -r .pid <<< "$proc")
+  cwd=$(jq -r .cwd <<< "$proc")
+  exe=$(readlink /proc/$pid/exe || true)
+  # An npm-installed claude that updated itself replaces the running binary on disk.
+  if [[ $exe == *' (deleted)' ]]; then
+    running=updated-on-disk
+  else
+    running=$(version_of "$exe" || true)
+  fi
+  latest=$(cd "$cwd" && version_of claude || true)
+  label="$pane ${cwd:t} (${running:-?} → ${latest:-?}, $agent_status)"
+
+  if [[ $pane == ${HERDR_PANE_ID:-} ]]; then
+    echo "skip  $label: this is the pane running the script"; continue
+  fi
+  if ! $all && [[ -n $running && $running == $latest ]]; then
+    echo "ok    $label"; continue
+  fi
+  if [[ $agent_status != (idle|done) ]]; then
+    echo "busy  $label: run again when it's idle"; continue
+  fi
+  if [[ -z $session ]]; then
+    echo "skip  $label: no session id known, restart it by hand"; continue
+  fi
+
+  echo "restart $label, session $session"
+  $dry && continue
+  # Ctrl+C clears any draft in the prompt, the second one exits Claude.
+  herdr pane send-keys "$pane" ctrl+c >/dev/null
+  sleep 0.3
+  herdr pane send-keys "$pane" ctrl+c >/dev/null
+  if ! wait_for_exit "$pane"; then
+    echo "      ⚠️  claude didn't exit in $pane, leaving it alone"; continue
+  fi
+  herdr pane run "$pane" "claude --resume $session" >/dev/null
+done
