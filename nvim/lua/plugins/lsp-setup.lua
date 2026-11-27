@@ -103,11 +103,7 @@ return {
       'jay-babu/mason-null-ls.nvim'
     },
     config = function()
-      local lspconfig = require('lspconfig')
       local mason_lspconfig = require('mason-lspconfig')
-
-
-      -- auto-install servers mentioned in table above
       mason_lspconfig.setup {
         ensure_installed = vim.tbl_keys(servers)
       }
@@ -147,8 +143,16 @@ return {
         buf_set_option('omnifunc', 'v:lua.vim.lsp.omnifunc')
       end
 
+      -- Apply shared defaults to all servers
+      vim.lsp.config('*', {
+        capabilities = capabilities,
+        on_attach = on_attach,
+      })
+
+      -- Configure each manually installed server
       for server_name, config in pairs(manually_installed_servers) do
-        lspconfig[server_name].setup(table_merge({ capabilities = capabilities, on_attach = on_attach }, config or {}))
+        vim.lsp.config(server_name, config or {})
+        vim.lsp.enable(server_name)
       end
     end
   }
