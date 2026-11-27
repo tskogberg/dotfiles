@@ -1,0 +1,16 @@
+onboarding = false
+
+# Match my tmux.conf habits.
+[keys]
+cycle_pane_next = "prefix+b"
+toggle_sidebar  = "prefix+shift+b"   # moved, since b now cycles panes
+reload_config   = "prefix+r"
+resize_mode     = "prefix+shift+r"   # swapped with reload
+clear_pane      = "ctrl+k"
+
+[ui.sidebar.agents.rows_by_agent]
+claude = [
+  ["state_icon", "machine", "workspace", "tab"],
+  ["agent", "$ctx", "$cost"],
+  [{ token = "$h5", dim = true }, { token = "$d7", dim = true }],
+]

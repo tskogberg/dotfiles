@@ -1,0 +1,39 @@
+#!/bin/zsh
+# Close the herdr-session you're in: removes its worktree and workspace (and the
+# claude running there). The branch is kept, so you can still push it.
+#
+# Usage: herdr-session-done [-f]   (run in any pane of the session's workspace)
+#   -f  also discard uncommitted changes in the worktree
+set -euo pipefail
+
+[[ ${HERDR_ENV:-} == 1 ]] || { echo "Run this inside herdr."; exit 1 }
+
+force=()
+[[ ${1:-} == -f ]] && force=(--force)
+
+git_dir=$(git rev-parse --path-format=absolute --git-dir)
+common_dir=$(git rev-parse --path-format=absolute --git-common-dir)
+if [[ $git_dir == $common_dir ]]; then
+  echo "Not in a worktree, refusing to remove the main checkout."
+  exit 1
+fi
+
+dir=$(git rev-parse --show-toplevel)
+branch=$(git symbolic-ref --short HEAD)
+
+if [[ -z ${force[*]} && -n $(git status --porcelain) ]]; then
+  git status --short
+  echo "Uncommitted changes in $dir. Commit them, or rerun with -f to discard."
+  exit 1
+fi
+
+if git rev-parse -q --verify "@{upstream}" >/dev/null; then
+  unpushed=$(git rev-list --count "@{upstream}..HEAD")
+  (( unpushed > 0 )) && echo "Note: $branch has $unpushed unpushed commit(s)."
+else
+  echo "Note: $branch has not been pushed."
+fi
+
+read -q "?Remove worktree $dir and close this workspace (branch $branch is kept)? [y/N] " || { echo; exit 1 }
+echo
+herdr worktree remove --workspace "$HERDR_WORKSPACE_ID" "${force[@]}" >/dev/null

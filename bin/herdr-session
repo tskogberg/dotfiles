@@ -1,0 +1,51 @@
+#!/bin/zsh
+# Open a new Claude session in its own git worktree, as a herdr workspace:
+#
+#   ┌──────────────┬─────────────────┐
+#   │              │ herdr-review    │
+#   │   claude     ├─────────────────┤
+#   │              │ shell           │
+#   └──────────────┴─────────────────┘
+#
+# Usage: herdr-session <branch> [base]   (run inside a project checkout)
+# base defaults to the repo's default branch (origin/HEAD, else master).
+# Close it again with herdr-session-done.
+set -euo pipefail
+
+if [[ $# -lt 1 || $1 == -h || $1 == --help ]]; then
+  echo "Usage: herdr-session <branch> [base]"
+  exit 1
+fi
+[[ ${HERDR_ENV:-} == 1 ]] || { echo "Run this inside herdr."; exit 1 }
+
+readonly BRANCH=$1
+repo=$(git rev-parse --show-toplevel)
+default_base=$(git -C "$repo" symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null | sed 's|^origin/||') || true
+readonly BASE=${2:-${default_base:-master}}
+
+json=$(herdr worktree create --cwd "$repo" --branch "$BRANCH" --base "$BASE" --label "$BRANCH" --no-focus)
+workspace=$(jq -r '.result.workspace.workspace_id' <<< "$json")
+claude_pane=$(jq -r '.result.root_pane.pane_id' <<< "$json")
+dir=$(jq -r '.result.worktree.path' <<< "$json")
+
+review_pane=$(herdr pane split "$claude_pane" --direction right --ratio 0.6 --cwd "$dir" --no-focus | jq -r '.result.pane.pane_id')
+shell_pane=$(herdr pane split "$review_pane" --direction down --cwd "$dir" --no-focus | jq -r '.result.pane.pane_id')
+herdr pane rename "$review_pane" review >/dev/null
+herdr pane rename "$shell_pane" shell >/dev/null
+
+herdr pane run "$review_pane" "$HOME/.bin/herdr-review $BASE" >/dev/null
+
+# Drop Claude Code env vars so the agent starts even if this runs inside claude.
+unset -m 'CLAUDE*' AI_AGENT
+# Retry while the pane's shell is still booting. agent_not_ready means claude is
+# up but waiting on the folder trust prompt, which is expected for a new worktree.
+for attempt in {1..3}; do
+  out=$(herdr agent start "$BRANCH" --kind claude --pane "$claude_pane" --timeout 30000 2>&1) && break
+  [[ $out == *agent_not_ready* ]] && break
+  (( attempt == 3 )) && echo "⚠️  Could not start claude in $claude_pane: $out"
+  sleep 2
+done
+
+herdr workspace focus "$workspace" >/dev/null
+herdr agent focus "$BRANCH" >/dev/null 2>&1 || true
+echo "Session '$BRANCH' ready in $dir (base: $BASE)"

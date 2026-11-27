@@ -1,0 +1,159 @@
+#!/bin/zsh
+set -euo pipefail
+
+# --- Config ---
+readonly SESSION=Work  # attach later with `herdr session attach Work`
+readonly PROJECTS=(auctionet porter logan neopris ex-remit)
+readonly MARKER_DIR="/tmp/herdr_setup_$$"
+readonly TIMEOUT=120  # seconds
+
+# --- Helpers ---
+h() { herdr --session "$SESSION" "$@" }
+
+# The server outlives its clients (and plain `herdr` starts it too), so a running
+# server doesn't mean the layout exists. Use the dotfiles workspace as the marker.
+if h workspace list 2>/dev/null | jq -e '.result.workspaces[] | select(.label == "dotfiles")' &>/dev/null; then
+  echo "herdr session '$SESSION' is already set up, attaching."
+  exec herdr session attach "$SESSION"
+fi
+
+mkdir -p "$MARKER_DIR"
+trap 'rm -rf "$MARKER_DIR"' EXIT
+
+marker_for()      { echo "$MARKER_DIR/${1}.ok" }
+marker_fail_for() { echo "$MARKER_DIR/${1}.fail" }
+
+# Wait for a marker file (ok or fail) to appear, with a timeout.
+# Returns 0 on success marker, 1 on failure marker or timeout.
+wait_for_marker() {
+  local name=$1 timeout=${2:-$TIMEOUT}
+  local start=$SECONDS
+  while true; do
+    [[ -f $(marker_for "$name") ]]      && return 0
+    [[ -f $(marker_fail_for "$name") ]] && return 1
+    if (( SECONDS - start >= timeout )); then
+      echo "🛑 Timeout waiting for: $name"
+      return 1
+    fi
+    sleep 1
+  done
+}
+
+# Wait for multiple markers in parallel (polls until all have ok/fail or timeout).
+# Reports failures at the end but does not itself return non-zero.
+wait_for_all_markers() {
+  local names=("$@") timeout=$TIMEOUT start=$SECONDS failed=()
+  while (( ${#names} > 0 )); do
+    if (( SECONDS - start >= timeout )); then
+      echo "🛑 Timeout! Still waiting on: ${names[*]}"
+      failed+=("${names[@]}")
+      break
+    fi
+    local remaining=()
+    for name in $names; do
+      if   [[ -f $(marker_for "$name") ]];      then :  # done, success
+      elif [[ -f $(marker_fail_for "$name") ]]; then failed+=("$name")
+      else remaining+=("$name")
+      fi
+    done
+    names=("${remaining[@]}")
+    (( ${#names} > 0 )) && { echo "   ... ${#names} project(s) still pulling: ${names[*]}"; sleep 2 }
+  done
+  if (( ${#failed} > 0 )); then
+    echo "⚠️  'gl' failed or timed out for: ${failed[*]}"
+    echo "   Check those herdr panes for unstaged changes or other errors."
+  fi
+}
+
+# Pane IDs per workspace, filled in by new_workspace.
+typeset -A SHELL_PANE WEB_PANE AGENT_PANE REVIEW_PANE WORKSPACE
+
+# Workspace layout, same as bin/herdr-session: tab 1 has claude (left), and the
+# review pane (top right) above a shell (bottom right). Tab 2 ('webserver') has
+# a shell for the dev server.
+new_workspace() {
+  local name=$1 dir=$2 json
+  json=$(h workspace create --cwd "$dir" --label "$name" --no-focus)
+  WORKSPACE[$name]=$(jq -r '.result.workspace.workspace_id' <<< "$json")
+  AGENT_PANE[$name]=$(jq -r '.result.root_pane.pane_id' <<< "$json")
+  h tab rename "$(jq -r '.result.tab.tab_id' <<< "$json")" code >/dev/null
+
+  json=$(h pane split "$AGENT_PANE[$name]" --direction right --ratio 0.6 --cwd "$dir" --no-focus)
+  REVIEW_PANE[$name]=$(jq -r '.result.pane.pane_id' <<< "$json")
+  json=$(h pane split "$REVIEW_PANE[$name]" --direction down --cwd "$dir" --no-focus)
+  SHELL_PANE[$name]=$(jq -r '.result.pane.pane_id' <<< "$json")
+  h pane rename "$REVIEW_PANE[$name]" review >/dev/null
+  h pane rename "$SHELL_PANE[$name]" shell >/dev/null
+
+  json=$(h tab create --workspace "$WORKSPACE[$name]" --cwd "$dir" --label webserver --no-focus)
+  WEB_PANE[$name]=$(jq -r '.result.root_pane.pane_id' <<< "$json")
+
+  # Commits not yet on origin's default branch (i.e. unpushed, when on master/main).
+  run "$REVIEW_PANE[$name]" "$HOME/.bin/herdr-review"
+}
+
+# Start claude in the workspace's agent pane. Retries while the pane's shell
+# is still booting (agent start requires an interactive prompt).
+start_claude() {
+  local name=$1
+  for attempt in {1..3}; do
+    h agent start "$name" --kind claude --pane "$AGENT_PANE[$name]" --timeout 30000 &>/dev/null && return 0
+    sleep 2
+  done
+  echo "⚠️  Could not start claude for $name"
+}
+
+run() { h pane run "$1" "$2" >/dev/null }
+
+# --- Start the server headless so we can build the layout before attaching ---
+echo "Starting herdr session: $SESSION"
+# Drop Claude Code env vars so the agents start even if this script runs inside claude.
+unset -m 'CLAUDE*' AI_AGENT
+if ! h workspace list &>/dev/null; then
+  herdr --session "$SESSION" server &>/dev/null &!
+  until h workspace list &>/dev/null; do sleep 0.2; done
+fi
+
+# --- Global Workspaces ---
+new_workspace dotfiles ~/.dotfiles
+start_claude dotfiles &
+
+devbox_json=$(h workspace create --cwd /devbox --label devbox --no-focus)
+run "$(jq -r '.result.root_pane.pane_id' <<< "$devbox_json")" 'dev'
+
+# --- Create all project workspaces, start claude and kick off parallel 'gl' pulls ---
+for project in $PROJECTS; do
+  echo "Starting workspace: $project"
+  new_workspace "$project" "/projects/$project"
+  start_claude "$project" &
+  local ok=$(marker_for $project) fail=$(marker_fail_for $project)
+  run "$SHELL_PANE[$project]" "gl && touch $ok || touch $fail"
+done
+
+# --- Wait for all pulls to complete ---
+echo "\nWaiting for all 'gl' commands to finish (max ${TIMEOUT}s)..."
+wait_for_all_markers $PROJECTS && echo "✅ All 'gl' commands finished."
+
+# --- auctionet: dev, then reset, then web ---
+echo "Running 'dev' in auctionet..."
+local ok=$(marker_for auctionet_dev) fail=$(marker_fail_for auctionet_dev)
+run "$SHELL_PANE[auctionet]" "dev && touch $ok || touch $fail"
+if wait_for_marker auctionet_dev; then
+  echo "✅ 'dev' finished for auctionet. Running reset and launching web server."
+  run "$SHELL_PANE[auctionet]" 'rake app:reset'
+  run "$WEB_PANE[auctionet]" 'dev web'
+else
+  echo "⚠️  Skipping auctionet post-setup due to timeout or failure."
+fi
+
+# --- Other projects ---
+for project in porter logan neopris ex-remit; do
+  run "$SHELL_PANE[$project]" 'dev update'
+  run "$WEB_PANE[$project]" 'dev web'
+done
+
+# --- Attach ---
+echo "Waiting for claude agents to be ready..."
+wait
+h workspace focus "$WORKSPACE[$PROJECTS[1]]" >/dev/null
+herdr session attach "$SESSION"

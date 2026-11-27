@@ -1,0 +1,39 @@
+#!/bin/zsh
+# Review pane for a Claude session: shows the commits on the current branch
+# that aren't in <base>, in tig, refreshing as new commits land.
+#
+# Usage: herdr-review [base]   (base defaults to origin/HEAD, else master)
+#
+# tig exits on an empty range, so this waits for the first commit, and starts
+# waiting again when you quit tig. Ctrl-C to stop.
+set -uo pipefail
+
+base=${1:-}
+if [[ -z $base ]]; then
+  git rev-parse -q --verify origin/HEAD >/dev/null && base=origin/HEAD || base=master
+fi
+
+# tig doesn't notice new commits in a linked worktree: it watches the
+# worktree's own git dir, but branch refs live in the main repo's. So there we
+# point tig at the main git dir and name the branch instead of HEAD. That means
+# tig won't follow a branch switch in a worktree until you quit it with q.
+git_dir=$(git rev-parse --path-format=absolute --git-dir)
+common_dir=$(git rev-parse --path-format=absolute --git-common-dir)
+in_worktree=false
+[[ $git_dir != $common_dir ]] && in_worktree=true
+
+has_commits() { git rev-list -1 "$base..HEAD" | grep -q . }
+
+while true; do
+  if ! has_commits; then
+    clear
+    echo "Waiting for commits on $(git branch --show-current) that aren't in $base..."
+    until has_commits; do sleep 3; done
+  fi
+  if $in_worktree; then
+    head=$(git symbolic-ref -q --short HEAD || git rev-parse HEAD)
+    GIT_DIR=$common_dir tig "$base..$head"
+  else
+    tig "$base..HEAD"
+  fi
+done

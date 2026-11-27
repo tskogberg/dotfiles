@@ -3,6 +3,7 @@ DO_NOT_SYMLINK = %w[
   oh-my-zsh-custom
   .gitignore
   extras
+  herdr.toml
   Rakefile
   README.markdown
   vim
@@ -74,6 +75,11 @@ task :install do
   system "git submodule update --init"
   system "cp -R ~/.dotfiles/oh-my-zsh-custom/* ~/.oh-my-zsh/"
   system "cp -R ~/.dotfiles/nvim/* ~/.config/"
+
+  # herdr keeps runtime state in ~/.config/herdr, so only link its config file.
+  FileUtils.mkdir_p(File.expand_path("~/.config/herdr"))
+  FileUtils.ln_sf(File.join(Dir.pwd, "herdr.toml"), File.expand_path("~/.config/herdr/config.toml"))
+  info "Creating symlink: ~/.config/herdr/config.toml --> herdr.toml"
 end
 
 desc "Update git submodules."

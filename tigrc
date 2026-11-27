@@ -2,6 +2,10 @@
 # vim: set expandtab sw=4 tabstop=4:
 # *color* 'area' 'fgcolor' 'bgcolor' '[attributes]'
 
+# Reload views when the repo changes (new commits from a Claude session etc.)
+set refresh-mode = periodic
+set refresh-interval = 3
+
 # general
 color   default                 15      235
 color   cursor                  15      241
