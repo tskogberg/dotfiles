@@ -10,8 +10,6 @@
 	status = auto
 	diff = auto
 	branch = auto
-[branch "master"]
-	merge = master
 [alias]
 	who = shortlog -s -n --no-merges
 	standup = shortlog --since=yesterday
