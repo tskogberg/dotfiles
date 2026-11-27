@@ -63,6 +63,7 @@ export PATH="/usr/local/heroku/bin:$PATH"
 
 export PATH="$HOME/.yarn/bin:$HOME/.config/yarn/global/node_modules/.bin:$PATH"
 export PATH="/usr/local/opt/qt/bin:$PATH"
+export PATH="/home/tomas/.local/bin:$PATH"
 
 # herdr: hs <branch> [base] opens a Claude session in its own worktree, hs-done closes it
 alias hs="$HOME/.bin/herdr-session"
