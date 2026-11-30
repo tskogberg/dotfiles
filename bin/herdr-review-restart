@@ -1,0 +1,36 @@
+#!/bin/zsh
+# Start herdr-review again in every pane labelled "review" in this herdr
+# session. After a reboot herdr restores the panes as plain shells, so the
+# review panes sit at an empty prompt.
+#
+# Usage: herdr-review-restart [-n]
+#   -n  dry run: only show what would happen
+#
+# Only panes idle at a shell prompt are touched. The review uses the default
+# base (origin/HEAD), so a worktree session started with another base needs
+# `herdr-review <base>` by hand.
+#
+set -euo pipefail
+
+dry=false
+while getopts n opt; do
+  case $opt in
+    n) dry=true ;;
+    *) echo "Usage: herdr-review-restart [-n]"; exit 1 ;;
+  esac
+done
+
+herdr pane list | jq -r '.result.panes[] | select(.label == "review") | "\(.pane_id) \(.cwd)"' \
+  | while read -r pane cwd; do
+  procs=$(herdr pane process-info --pane "$pane" \
+    | jq -r '[.result.process_info.foreground_processes[].name] | join(",")')
+  label="$pane ${cwd:t}"
+  if [[ $procs == *herdr-review* ]]; then
+    echo "ok    $label"; continue
+  fi
+  if [[ $procs != (zsh|bash|sh) ]]; then
+    echo "skip  $label: runs $procs, not a shell prompt"; continue
+  fi
+  echo "start $label"
+  $dry || herdr pane run "$pane" '$HOME/.bin/herdr-review' >/dev/null
+done

@@ -69,6 +69,7 @@ export PATH="/home/tomas/.local/bin:$PATH"
 alias hs="$HOME/.bin/herdr-session"
 alias hs-done="$HOME/.bin/herdr-session-done"
 alias claude-restart="$HOME/.bin/herdr-claude-restart"
+alias review-restart="$HOME/.bin/herdr-review-restart"
 
 export FZF_DEFAULT_COMMAND='fd --type f --hidden --follow --exclude .git'
 
