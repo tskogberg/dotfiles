@@ -29,7 +29,13 @@ ZSH_THEME="headie"
 # Which plugins would you like to load? (plugins can be found in ~/.oh-my-zsh/plugins/*)
 # Custom plugins may be added to ~/.oh-my-zsh/custom/plugins/
 # Example format: plugins=(rails git textmate ruby lighthouse)
-plugins=(brew bundler git gem headie zsh-syntax-highlighting asdf)
+plugins=(brew bundler git gem headie zsh-syntax-highlighting)
+
+# On a devbox, project runtimes come from devbox's tmp/devbox/binwrappers.
+# asdf shims would shadow them (e.g. an old Elixir), so skip asdf there.
+# /devbox exists before ~/.profile sets DEVBOX, so test the path instead.
+[[ -d /devbox ]] && IS_DEVBOX=true || IS_DEVBOX=false
+$IS_DEVBOX || plugins+=(asdf)
 
 # This will fix completion warning: https://github.com/robbyrussell/oh-my-zsh/issues/6461
 ZSH_DISABLE_COMPFIX=true
@@ -73,8 +79,13 @@ alias review-restart="$HOME/.bin/herdr-review-restart"
 
 export FZF_DEFAULT_COMMAND='fd --type f --hidden --follow --exclude .git'
 
-export ASDF_DATA_DIR="/home/tomas/.asdf"
-export PATH="$ASDF_DATA_DIR/shims:$PATH"
+if ! $IS_DEVBOX; then
+  export ASDF_DATA_DIR="$HOME/.asdf"
+  export PATH="$ASDF_DATA_DIR/shims:$PATH"
+else
+  # Drop shims inherited from a parent shell or tmux started before this check.
+  path=(${path:#*/.asdf/shims})
+fi
 
 [ -f ~/.fzf.zsh ] && source ~/.fzf.zsh
 
