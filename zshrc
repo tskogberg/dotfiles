@@ -77,6 +77,20 @@ alias hs-done="$HOME/.bin/herdr-session-done"
 alias claude-restart="$HOME/.bin/herdr-claude-restart"
 alias review-restart="$HOME/.bin/herdr-review-restart"
 
+# herdr restores panes as plain shells after a restart, so a pane labelled "review" starts its review again at its
+# first prompt. Only once per pane: Ctrl-C leaves a normal shell, and shells started inside it inherit
+# HERDR_REVIEW_STARTED. herdr-session sets that itself, as it starts the review in its new panes.
+if [[ -n $HERDR_PANE_ID && -z $HERDR_REVIEW_STARTED ]]; then
+  _herdr_review_after_restore() {
+    add-zsh-hook -d precmd _herdr_review_after_restore
+    export HERDR_REVIEW_STARTED=1
+    local label=$("${HERDR_BIN_PATH:-herdr}" pane get "$HERDR_PANE_ID" 2>/dev/null | jq -r '.result.pane.label' 2>/dev/null)
+    [[ $label == review ]] && $HOME/.bin/herdr-review
+  }
+  autoload -Uz add-zsh-hook
+  add-zsh-hook precmd _herdr_review_after_restore
+fi
+
 export FZF_DEFAULT_COMMAND='fd --type f --hidden --follow --exclude .git'
 
 if ! $IS_DEVBOX; then

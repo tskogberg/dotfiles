@@ -28,7 +28,8 @@ workspace=$(jq -r '.result.workspace.workspace_id' <<< "$json")
 claude_pane=$(jq -r '.result.root_pane.pane_id' <<< "$json")
 dir=$(jq -r '.result.worktree.path' <<< "$json")
 
-review_pane=$(herdr pane split "$claude_pane" --direction right --ratio 0.6 --cwd "$dir" --no-focus | jq -r '.result.pane.pane_id')
+# HERDR_REVIEW_STARTED: this script starts the review itself, so zshrc mustn't (see there).
+review_pane=$(herdr pane split "$claude_pane" --direction right --ratio 0.6 --cwd "$dir" --env HERDR_REVIEW_STARTED=1 --no-focus | jq -r '.result.pane.pane_id')
 shell_pane=$(herdr pane split "$review_pane" --direction down --cwd "$dir" --no-focus | jq -r '.result.pane.pane_id')
 herdr pane rename "$review_pane" review >/dev/null
 herdr pane rename "$shell_pane" shell >/dev/null
