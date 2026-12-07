@@ -1,0 +1,41 @@
+#!/bin/zsh
+# Start of the day for a project's herdr workspace, like start_tmux did for tmux:
+# pull, install with dev, then update dependencies. zshrc runs this when herdr
+# restores a pane labelled "shell", and it types the commands into that pane,
+# so they show up and stay in its history as if typed by hand.
+#
+#   projects (porter, logan, ...)  gl && dev && dev update
+#   devbox                         dev
+#
+# Only in a project's main checkout (not in herdr-session worktrees), and once
+# per boot per project, so restarting the herdr server doesn't run them again.
+#
+# Usage: herdr-startup [-f]   (in a herdr pane; -f runs it again this boot)
+set -euo pipefail
+
+force=false
+[[ ${1:-} == -f ]] && force=true
+[[ -n ${HERDR_PANE_ID:-} ]] || { echo "Run this inside herdr."; exit 1 }
+
+readonly PROJECTS=(auctionet porter logan neopris ex-remit)
+readonly ROOT=$HOME/Projects/barsoom
+
+dir=${PWD:A}
+case $dir in
+  $ROOT/devbox) cmd="dev" ;;
+  *)
+    (( ${PROJECTS[(Ie)${dir:t}]} )) && [[ $dir == $ROOT/${dir:t} ]] || exit 0
+    cmd="gl && dev && dev update"
+    ;;
+esac
+
+marker_dir=${XDG_CACHE_HOME:-$HOME/.cache}/herdr-startup
+marker=$marker_dir/${dir:t}
+boot_id=$(</proc/sys/kernel/random/boot_id)
+if ! $force && [[ -f $marker && $(<$marker) == $boot_id ]]; then
+  exit 0
+fi
+mkdir -p $marker_dir
+print -r -- $boot_id > $marker
+
+"${HERDR_BIN_PATH:-herdr}" pane run "$HERDR_PANE_ID" "$cmd" >/dev/null

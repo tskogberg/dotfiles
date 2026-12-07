@@ -78,9 +78,10 @@ new_workspace() {
   AGENT_PANE[$name]=$(jq -r '.result.root_pane.pane_id' <<< "$json")
   h tab rename "$(jq -r '.result.tab.tab_id' <<< "$json")" code >/dev/null
 
-  json=$(h pane split "$AGENT_PANE[$name]" --direction right --ratio 0.6 --cwd "$dir" --no-focus)
+  # HERDR_PANE_STARTED: this script starts the review and the shell's commands itself, so zshrc mustn't (see there).
+  json=$(h pane split "$AGENT_PANE[$name]" --direction right --ratio 0.6 --cwd "$dir" --env HERDR_PANE_STARTED=1 --no-focus)
   REVIEW_PANE[$name]=$(jq -r '.result.pane.pane_id' <<< "$json")
-  json=$(h pane split "$REVIEW_PANE[$name]" --direction down --cwd "$dir" --no-focus)
+  json=$(h pane split "$REVIEW_PANE[$name]" --direction down --cwd "$dir" --env HERDR_PANE_STARTED=1 --no-focus)
   SHELL_PANE[$name]=$(jq -r '.result.pane.pane_id' <<< "$json")
   h pane rename "$REVIEW_PANE[$name]" review >/dev/null
   h pane rename "$SHELL_PANE[$name]" shell >/dev/null
