@@ -1,8 +1,12 @@
 #!/bin/zsh
-# Close the herdr-session you're in: removes its worktree and workspace (and the
-# claude running there). The branch is kept, so you can still push it.
+# Finish work on the branch of the worktree you're in (see herdr-session):
+# points the project's Feature work tab back at the main checkout and removes
+# the worktree. The branch is kept, so you can still push it.
 #
-# Usage: herdr-session-done [-f]   (run in any pane of the session's workspace)
+# A worktree opened as a workspace of its own (the older herdr-session) has
+# that workspace closed too, with the claude running there.
+#
+# Usage: herdr-session-done [-f]   (run in the worktree)
 #   -f  also discard uncommitted changes in the worktree
 set -euo pipefail
 
@@ -19,7 +23,9 @@ if [[ $git_dir == $common_dir ]]; then
 fi
 
 dir=$(git rev-parse --show-toplevel)
+repo=$(dirname "$common_dir")
 branch=$(git symbolic-ref --short HEAD)
+base=$(git -C "$repo" symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null | sed 's|^origin/||') || base=master
 
 if [[ -z ${force[*]} && -n $(git status --porcelain) ]]; then
   git status --short
@@ -34,6 +40,39 @@ else
   echo "Note: $branch has not been pushed."
 fi
 
-read -q "?Remove worktree $dir and close this workspace (branch $branch is kept)? [y/N] " || { echo; exit 1 }
+# The older layout: a workspace of the worktree's own, which herdr removes with it.
+own_workspace=$(herdr worktree list --cwd "$repo" 2>/dev/null | jq -r --arg d "$dir" \
+  'first(.result.worktrees[] | select(.path == $d) | .open_workspace_id) // empty' 2>/dev/null) || own_workspace=
+# herdr also lists a project workspace whose panes are in the worktree; that's
+# the new layout, recognised by its Feature work tab.
+if [[ -n $own_workspace ]] && herdr tab list --workspace "$own_workspace" \
+    | jq -e 'any(.result.tabs[]; .label == "Feature work")' >/dev/null; then
+  own_workspace=
+fi
+
+source $HOME/.bin/herdr-tabs.zsh
+if [[ -z $own_workspace ]]; then
+  feature_tab "$repo"
+  # A claude started there by herdr-session runs in the worktree, and would be
+  # left in a removed folder.
+  if [[ -n $AGENT_PANE ]] && herdr pane process-info --pane "$AGENT_PANE" | jq -e --arg d "$dir" \
+      'any(.result.process_info.foreground_processes[]; .name == "claude" and (.cwd == $d or (.cwd | startswith($d + "/"))))' >/dev/null; then
+    echo "The claude in $AGENT_PANE runs in $dir. Exit it (/exit) first, then run this again."
+    exit 1
+  fi
+fi
+
+read -q "?Remove worktree $dir (branch $branch is kept)? [y/N] " || { echo; exit 1 }
 echo
-herdr worktree remove --workspace "$HERDR_WORKSPACE_ID" "${force[@]}" >/dev/null
+
+if [[ -n $own_workspace ]]; then
+  herdr worktree remove --workspace "$own_workspace" "${force[@]}" >/dev/null
+  exit 0
+fi
+
+cd "$repo"
+git worktree remove "${force[@]}" "$dir"
+point_tab_at "$repo" "$base"
+[[ -n $AGENT_PANE ]] && pane_at_prompt "$AGENT_PANE" && herdr pane run "$AGENT_PANE" "cd ${(q)repo}" >/dev/null
+echo "Removed $dir. The Feature work tab is back on $repo."
+[[ $SHELL_PANE == ${HERDR_PANE_ID:-} ]] || echo "If this shell was in the worktree: cd $repo"

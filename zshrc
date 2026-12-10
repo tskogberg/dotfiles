@@ -71,7 +71,7 @@ export PATH="$HOME/.yarn/bin:$HOME/.config/yarn/global/node_modules/.bin:$PATH"
 export PATH="/usr/local/opt/qt/bin:$PATH"
 export PATH="/home/tomas/.local/bin:$PATH"
 
-# herdr: hs <branch> [base] opens a Claude session in its own worktree, hs-done closes it
+# herdr: hs <branch> [base] checks out a branch in a worktree for the Feature work tab, hs-done removes it
 alias hs="$HOME/.bin/herdr-session"
 alias hs-done="$HOME/.bin/herdr-session-done"
 alias claude-restart="$HOME/.bin/herdr-claude-restart"
@@ -79,8 +79,8 @@ alias review-restart="$HOME/.bin/herdr-review-restart"
 
 # herdr restores panes as plain shells after a restart, so at the first prompt a pane labelled "review" starts its
 # review again, and one labelled "shell" runs the project's start-of-day commands (see herdr-startup). Only once per
-# pane: Ctrl-C leaves a normal shell, and shells started inside it inherit HERDR_PANE_STARTED. herdr-session sets that
-# itself, as it starts the review in its new panes.
+# pane: Ctrl-C leaves a normal shell, and shells started inside it inherit HERDR_PANE_STARTED. start_herdr sets that
+# itself, as it starts the review and the start-of-day commands in its new panes.
 if [[ -n $HERDR_PANE_ID && -z $HERDR_PANE_STARTED ]]; then
   _herdr_pane_after_restore() {
     add-zsh-hook -d precmd _herdr_pane_after_restore

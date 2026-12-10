@@ -1,13 +1,19 @@
 #!/bin/zsh
-# Open a new Claude session in its own git worktree, as a herdr workspace:
+# Start work on a branch in its own git worktree, shown in the project's herdr
+# workspace. Each project workspace has three tabs (see start_herdr):
 #
-#   ┌──────────────┬─────────────────┐
-#   │              │ herdr-review    │
-#   │   claude     ├─────────────────┤
-#   │              │ shell           │
-#   └──────────────┴─────────────────┘
+#   1 Feature work   claude │ review / shell   follows the branch you work on
+#   2 General        claude                    questions, research
+#   3 Update         claude │ review / shell   main checkout, runs dev update
 #
-# Usage: herdr-session <branch> [base]   (run inside a project checkout)
+# This checks out <branch> (an existing one, or a new one from base) in
+# ~/.herdr/worktrees/<project>/<branch>, links the git-ignored files the app
+# needs, and points the Feature work tab's review and shell panes at it. If
+# that tab's claude pane sits at a shell prompt, it starts claude there in the
+# worktree; a running session is left alone (it follows the worktree itself,
+# see ~/.claude/CLAUDE.md).
+#
+# Usage: herdr-session <branch> [base]   (run inside a project checkout or worktree)
 # base defaults to the repo's default branch (origin/HEAD, else master).
 # Close it again with herdr-session-done.
 set -euo pipefail
@@ -23,18 +29,21 @@ readonly BRANCH=$1
 repo=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")
 default_base=$(git -C "$repo" symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null | sed 's|^origin/||') || true
 readonly BASE=${2:-${default_base:-master}}
+readonly DIR=$HOME/.herdr/worktrees/${repo:t}/$BRANCH
 
-if git -C "$repo" show-ref -q --verify "refs/heads/$BRANCH"; then
-  # An existing branch: check it out in a worktree where herdr would put a new one.
-  dir=$HOME/.herdr/worktrees/${repo:t}/$BRANCH
-  git -C "$repo" worktree add "$dir" "$BRANCH"
-  json=$(herdr worktree open --cwd "$repo" --path "$dir" --label "$BRANCH" --no-focus)
+source $HOME/.bin/herdr-tabs.zsh
+
+# --- The worktree ---
+if git -C "$repo" worktree list --porcelain | grep -qxF "worktree $DIR"; then
+  echo "$DIR already exists, pointing the panes at it."
+elif git -C "$repo" show-ref -q --verify "refs/heads/$BRANCH"; then
+  git -C "$repo" worktree add "$DIR" "$BRANCH"
 else
-  json=$(herdr worktree create --cwd "$repo" --branch "$BRANCH" --base "$BASE" --label "$BRANCH" --no-focus)
-  dir=$(jq -r '.result.worktree.path' <<< "$json")
+  git -C "$repo" fetch -q origin "$BASE" || true
+  start=$BASE
+  git -C "$repo" rev-parse -q --verify "origin/$BASE" >/dev/null && start=origin/$BASE
+  git -C "$repo" worktree add --no-track -b "$BRANCH" "$DIR" "$start"
 fi
-workspace=$(jq -r '.result.workspace.workspace_id' <<< "$json")
-claude_pane=$(jq -r '.result.root_pane.pane_id' <<< "$json")
 
 # Git-ignored files the app needs, shared with the main checkout. tmp/devbox
 # holds the project's gems: without it, bundle exec can't find them.
@@ -45,43 +54,42 @@ claude_pane=$(jq -r '.result.root_pane.pane_id' <<< "$json")
 claude_files=(.claude/settings.local.json)
 [[ -L $repo/.claude ]] && claude_files=(.claude)
 for f in .env .bundle $claude_files tmp/devbox; do
-  [[ -e $repo/$f && ! -e $dir/$f ]] || continue
-  mkdir -p "$dir/${f:h}"
-  ln -s "$repo/$f" "$dir/$f"
+  [[ -e $repo/$f && ! -e $DIR/$f ]] || continue
+  mkdir -p "$DIR/${f:h}"
+  ln -s "$repo/$f" "$DIR/$f"
 done
 
 # shadowenv's env files (logan, neopris), with its trust file, are git-ignored
 # too. Where git tracks the folder (neopris tracks its .gitignore), the worktree
 # already has it, so link the files in it instead.
 if [[ -d $repo/.shadowenv.d ]]; then
-  if [[ -d $dir/.shadowenv.d ]]; then
+  if [[ -d $DIR/.shadowenv.d ]]; then
     for f in $repo/.shadowenv.d/*(DN); do
-      [[ -e $dir/.shadowenv.d/${f:t} ]] || ln -s "$f" "$dir/.shadowenv.d/${f:t}"
+      [[ -e $DIR/.shadowenv.d/${f:t} ]] || ln -s "$f" "$DIR/.shadowenv.d/${f:t}"
     done
   else
-    ln -s "$repo/.shadowenv.d" "$dir/.shadowenv.d"
+    ln -s "$repo/.shadowenv.d" "$DIR/.shadowenv.d"
   fi
 fi
 
-# HERDR_PANE_STARTED: this script starts the review itself, so zshrc mustn't (see there).
-review_pane=$(herdr pane split "$claude_pane" --direction right --ratio 0.6 --cwd "$dir" --env HERDR_PANE_STARTED=1 --no-focus | jq -r '.result.pane.pane_id')
-shell_pane=$(herdr pane split "$review_pane" --direction down --cwd "$dir" --no-focus | jq -r '.result.pane.pane_id')
-herdr pane rename "$review_pane" review >/dev/null
-herdr pane rename "$shell_pane" shell >/dev/null
+# --- The Feature work tab ---
+feature_tab "$repo"
+point_tab_at "$DIR" "$BASE"
 
-herdr pane run "$review_pane" "$HOME/.bin/herdr-review $BASE" >/dev/null
+if [[ -n $AGENT_PANE ]] && pane_at_prompt "$AGENT_PANE"; then
+  # Drop Claude Code env vars so the agent starts even if this runs inside claude.
+  unset -m 'CLAUDE*' AI_AGENT
+  name=${${BRANCH:t}//[^a-z0-9_-]/-}
+  name=${name[1,32]}
+  herdr pane run "$AGENT_PANE" "cd ${(q)DIR}" >/dev/null
+  sleep 1
+  # agent_not_ready means claude is up but waiting on the folder trust prompt,
+  # which is expected for a new worktree.
+  out=$(herdr agent start "$name" --kind claude --pane "$AGENT_PANE" --timeout 30000 2>&1) \
+    || [[ $out == *agent_not_ready* ]] || echo "⚠️  Could not start claude in $AGENT_PANE: $out"
+else
+  echo "The Feature work tab's claude is busy, so it's left alone. Tell it to work in $DIR."
+fi
 
-# Drop Claude Code env vars so the agent starts even if this runs inside claude.
-unset -m 'CLAUDE*' AI_AGENT
-# Retry while the pane's shell is still booting. agent_not_ready means claude is
-# up but waiting on the folder trust prompt, which is expected for a new worktree.
-for attempt in {1..3}; do
-  out=$(herdr agent start "$BRANCH" --kind claude --pane "$claude_pane" --timeout 30000 2>&1) && break
-  [[ $out == *agent_not_ready* ]] && break
-  (( attempt == 3 )) && echo "⚠️  Could not start claude in $claude_pane: $out"
-  sleep 2
-done
-
-herdr workspace focus "$workspace" >/dev/null
-herdr agent focus "$BRANCH" >/dev/null 2>&1 || true
-echo "Session '$BRANCH' ready in $dir (base: $BASE)"
+herdr tab focus "$FEATURE_TAB" >/dev/null 2>&1 || true
+echo "Branch '$BRANCH' ready in $DIR (base: $BASE)"
