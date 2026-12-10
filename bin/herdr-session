@@ -19,14 +19,49 @@ fi
 [[ ${HERDR_ENV:-} == 1 ]] || { echo "Run this inside herdr."; exit 1 }
 
 readonly BRANCH=$1
-repo=$(git rev-parse --show-toplevel)
+# The main checkout, also when this runs inside another worktree.
+repo=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")
 default_base=$(git -C "$repo" symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null | sed 's|^origin/||') || true
 readonly BASE=${2:-${default_base:-master}}
 
-json=$(herdr worktree create --cwd "$repo" --branch "$BRANCH" --base "$BASE" --label "$BRANCH" --no-focus)
+if git -C "$repo" show-ref -q --verify "refs/heads/$BRANCH"; then
+  # An existing branch: check it out in a worktree where herdr would put a new one.
+  dir=$HOME/.herdr/worktrees/${repo:t}/$BRANCH
+  git -C "$repo" worktree add "$dir" "$BRANCH"
+  json=$(herdr worktree open --cwd "$repo" --path "$dir" --label "$BRANCH" --no-focus)
+else
+  json=$(herdr worktree create --cwd "$repo" --branch "$BRANCH" --base "$BASE" --label "$BRANCH" --no-focus)
+  dir=$(jq -r '.result.worktree.path' <<< "$json")
+fi
 workspace=$(jq -r '.result.workspace.workspace_id' <<< "$json")
 claude_pane=$(jq -r '.result.root_pane.pane_id' <<< "$json")
-dir=$(jq -r '.result.worktree.path' <<< "$json")
+
+# Git-ignored files the app needs, shared with the main checkout. tmp/devbox
+# holds the project's gems: without it, bundle exec can't find them.
+# auctionet and logan link .claude itself to a shared folder (/projects/dotclaude),
+# and ignore it with a `.claude` line that matches a symlink too: link the whole
+# folder there. Elsewhere .claude is a real folder ignored as `.claude/`, which
+# doesn't match a symlink, so only its local settings are linked.
+claude_files=(.claude/settings.local.json)
+[[ -L $repo/.claude ]] && claude_files=(.claude)
+for f in .env .bundle $claude_files tmp/devbox; do
+  [[ -e $repo/$f && ! -e $dir/$f ]] || continue
+  mkdir -p "$dir/${f:h}"
+  ln -s "$repo/$f" "$dir/$f"
+done
+
+# shadowenv's env files (logan, neopris), with its trust file, are git-ignored
+# too. Where git tracks the folder (neopris tracks its .gitignore), the worktree
+# already has it, so link the files in it instead.
+if [[ -d $repo/.shadowenv.d ]]; then
+  if [[ -d $dir/.shadowenv.d ]]; then
+    for f in $repo/.shadowenv.d/*(DN); do
+      [[ -e $dir/.shadowenv.d/${f:t} ]] || ln -s "$f" "$dir/.shadowenv.d/${f:t}"
+    done
+  else
+    ln -s "$repo/.shadowenv.d" "$dir/.shadowenv.d"
+  fi
+fi
 
 # HERDR_PANE_STARTED: this script starts the review itself, so zshrc mustn't (see there).
 review_pane=$(herdr pane split "$claude_pane" --direction right --ratio 0.6 --cwd "$dir" --env HERDR_PANE_STARTED=1 --no-focus | jq -r '.result.pane.pane_id')
