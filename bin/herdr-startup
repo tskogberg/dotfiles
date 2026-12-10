@@ -7,8 +7,9 @@
 #   projects (porter, logan, ...)  gl && dev && dev update
 #   devbox                         dev
 #
-# Only in a project's main checkout (not in herdr-session worktrees), and once
-# per boot per project, so restarting the herdr server doesn't run them again.
+# Only in a project's main checkout (not in herdr-session worktrees), in its
+# Update tab when the workspace has one, and once per boot per project, so
+# restarting the herdr server doesn't run them again.
 #
 # Usage: herdr-startup [-f]   (in a herdr pane; -f runs it again this boot)
 set -euo pipefail
@@ -29,6 +30,18 @@ case $dir in
     ;;
 esac
 
+# Project workspaces have three tabs (Feature work, General, Update), and the
+# Feature work shell sits in the main checkout too when no branch is active:
+# there only the Update tab's shell runs them.
+herdr=${HERDR_BIN_PATH:-herdr}
+if [[ -n ${HERDR_TAB_ID:-} && -n ${HERDR_WORKSPACE_ID:-} ]]; then
+  tab=$("$herdr" tab get "$HERDR_TAB_ID" 2>/dev/null | jq -r '.result.tab.label') || tab=
+  if [[ $tab != Update ]] && "$herdr" tab list --workspace "$HERDR_WORKSPACE_ID" 2>/dev/null \
+      | jq -e '.result.tabs[] | select(.label == "Update")' >/dev/null; then
+    exit 0
+  fi
+fi
+
 marker_dir=${XDG_CACHE_HOME:-$HOME/.cache}/herdr-startup
 marker=$marker_dir/${dir:t}
 boot_id=$(</proc/sys/kernel/random/boot_id)
@@ -38,4 +51,4 @@ fi
 mkdir -p $marker_dir
 print -r -- $boot_id > $marker
 
-"${HERDR_BIN_PATH:-herdr}" pane run "$HERDR_PANE_ID" "$cmd" >/dev/null
+"$herdr" pane run "$HERDR_PANE_ID" "$cmd" >/dev/null
